@@ -1,0 +1,249 @@
+Hi Applicant,
+
+Please complete the below assessment and send a GitHub repository link along with a screenshot of the locally running application.
+
+Note — Please make sure your subject line of mail should be — "CRN Technical Assessment Python Complete Successfully"
+
+---
+
+# RESTful Backend API Solution – Technical Assessment (Python)
+
+## Overview
+
+This assessment evaluates your ability to design and implement a production-grade RESTful backend API using the modern Python ecosystem. Solutions should reflect scalability, maintainability, and current industry practices for async Python.
+
+## Problem Statement
+
+Design a RESTful API solution around **Products** to perform CRUD operations.
+
+## Test Submission
+
+1. Do **not** submit/upload your code in this repository.
+2. **_Create your own public repo_** and share the link with us.
+
+---
+
+## Architecture
+
+A High Level Technical Architecture highlighting each component.
+
+### Tech Stack
+
+- **Language**: Python 3.11+ (3.12 preferred)
+- **Framework**: FastAPI (current stable). Django REST Framework is acceptable if you prefer a batteries-included approach, but the rest of this document assumes FastAPI — adapt sensibly if you go with DRF.
+- **ASGI Server**: Uvicorn for development; Gunicorn with Uvicorn workers (or `uvicorn --workers`) for production-style runs.
+- **Validation / Schemas**: Pydantic v2 (request/response models, settings via `pydantic-settings`).
+- **Persistence**: SQLAlchemy 2.x with the **async** API (`AsyncSession`, `async_sessionmaker`, `create_async_engine`). Use `select()` style — not the legacy `Query` API.
+- **Database**: PostgreSQL via the `asyncpg` driver. SQLite + `aiosqlite` is acceptable only for local/test runs.
+- **Migrations**: Alembic (configured for async). Schema must not be created via `Base.metadata.create_all` in production paths.
+- **Authentication**: JWT bearer tokens via `PyJWT` (or `python-jose`) with a refresh-token rotation strategy. Password hashing via `passlib[bcrypt]` or `bcrypt` directly.
+- **Documentation**: Auto-generated OpenAPI / Swagger UI at `/docs` and ReDoc at `/redoc` (FastAPI built-in). Customize the OpenAPI metadata (title, version, security schemes).
+- **Logging**: `structlog` (or `loguru`) configured for **structured JSON** logs. Include a request/correlation ID middleware.
+- **Testing**: `pytest`, `pytest-asyncio`, `httpx.AsyncClient` (with `ASGITransport`) for the test client, `pytest-cov` for coverage. **Testcontainers (`testcontainers-python`)** is recommended for repository / integration tests against a real PostgreSQL container.
+- **Tooling**: `ruff` for linting + formatting (replaces black/isort/flake8 — preferred in 2026), `mypy` for static type checks. Type hints required on public functions.
+- **Packaging**: `uv` (preferred) or `poetry`. A `pyproject.toml` is required; raw `requirements.txt` alone is not sufficient.
+- **Containerization**: Docker (multi-stage build) and Docker Compose.
+
+### Project Structure
+
+A **feature-based (package-by-domain)** layout is preferred over the older `routers/ models/ schemas/` layout. Either is acceptable; pick one and apply it consistently.
+
+```
+solution/
+├── app/
+│   ├── __init__.py
+│   ├── main.py                       # FastAPI app factory, router registration, lifespan
+│   ├── core/
+│   │   ├── config.py                 # pydantic-settings BaseSettings
+│   │   ├── security.py               # JWT, password hashing
+│   │   ├── logging.py                # structlog config
+│   │   └── exceptions.py             # base exceptions + global handlers
+│   ├── db/
+│   │   ├── base.py                   # DeclarativeBase
+│   │   └── session.py                # async engine, AsyncSessionLocal, get_db dependency
+│   ├── product/                      # Feature: Product
+│   │   ├── router.py                 # APIRouter for /products
+│   │   ├── schemas.py                # Pydantic v2 request/response models
+│   │   ├── models.py                 # SQLAlchemy ORM models
+│   │   ├── repository.py             # data-access layer
+│   │   ├── service.py                # business logic
+│   │   ├── dependencies.py           # feature-level FastAPI Depends
+│   │   └── exceptions.py
+│   ├── item/                         # Feature: Item (related to Product)
+│   │   └── ...
+│   ├── auth/                         # login, refresh, current-user dependency
+│   │   └── ...
+│   └── api/
+│       └── v1.py                     # composes feature routers under /api/v1
+├── alembic/
+│   ├── env.py                        # configured for async
+│   └── versions/
+├── alembic.ini
+├── tests/
+│   ├── conftest.py                   # async test client + Testcontainers fixtures
+│   ├── product/
+│   ├── auth/
+│   └── integration/
+├── Dockerfile
+├── docker-compose.yml
+├── pyproject.toml                    # uv or poetry
+└── README.md
+```
+
+---
+
+## API Design Expectation
+
+### Resource-Oriented
+- Plural resource nouns (`/products`, not `/product`).
+- HTTP methods carry the verb semantics.
+- Nested URLs reflect relationships (`/products/{id}/items`).
+
+### Request/Response Format
+- JSON only.
+- **Consistent error envelope.** A reasonable choice is RFC 7807 Problem Details (`application/problem+json`); FastAPI's default `{"detail": ...}` is acceptable as long as validation errors, business errors, and unexpected errors all share a stable shape and stable error codes.
+- Use HTTP status codes correctly (200 / 201 / 204 / 400 / 401 / 403 / 404 / 409 / 422 / 500).
+
+### Endpoint Structure Example
+
+```
+GET    /api/v1/products?page=1&size=20&sort=-created_on   # List (paginated)
+GET    /api/v1/products/{id}                               # Get one
+POST   /api/v1/products                                    # Create
+PUT    /api/v1/products/{id}                               # Replace
+PATCH  /api/v1/products/{id}                               # Partial update
+DELETE /api/v1/products/{id}                               # Delete
+GET    /api/v1/products/{id}/items                         # Related items
+
+POST   /api/v1/auth/login
+POST   /api/v1/auth/refresh
+POST   /api/v1/auth/logout
+```
+
+### Database Structure
+
+```sql
+-- PostgreSQL (managed via Alembic migrations)
+CREATE TABLE product (
+    id            BIGSERIAL    PRIMARY KEY,
+    product_name  VARCHAR(255) NOT NULL,
+    created_by    VARCHAR(100) NOT NULL,
+    created_on    TIMESTAMP    NOT NULL,
+    modified_by   VARCHAR(100) NULL,
+    modified_on   TIMESTAMP    NULL
+);
+
+CREATE TABLE item (
+    id          BIGSERIAL PRIMARY KEY,
+    product_id  BIGINT    NOT NULL REFERENCES product(id) ON DELETE CASCADE,
+    quantity    INT       NOT NULL CHECK (quantity >= 0)
+);
+
+CREATE INDEX idx_item_product_id ON item(product_id);
+```
+
+> Audit fields (`created_by`, `created_on`, `modified_by`, `modified_on`) should be populated automatically — via SQLAlchemy event listeners, mixins, or in the repository/service layer using the current user from the auth dependency — not passed in by the client.
+
+---
+
+## Implementation Highlights
+
+### Async Discipline
+- Endpoints that touch the database, do HTTP calls, or perform other I/O must be `async def` and use awaitable libraries (`asyncpg` via SQLAlchemy async, `httpx.AsyncClient`, `aiofiles`).
+- Do **not** call blocking libraries (`requests`, `time.sleep`, blocking ORM calls) from inside `async def` endpoints. Either move them to `def` handlers (FastAPI runs them in a threadpool) or replace with async equivalents.
+
+### Authentication & Authorization
+- OAuth2 password flow with JWT bearer tokens (`OAuth2PasswordBearer`).
+- Short-lived access tokens (~15 min) and rotating refresh tokens.
+- A `get_current_user` dependency that controllers depend on.
+- Role/scope-based authorization for sensitive endpoints (`Security(get_current_user, scopes=[...])` or a custom dependency).
+
+### Error Handling
+- Custom exception hierarchy in `core/exceptions.py`.
+- Global exception handlers registered on the FastAPI app, returning a consistent error shape with stable error codes. No raw stack traces in responses.
+
+### Validation
+- Pydantic v2 schemas for every request and response. Use `Field(...)` constraints (`min_length`, `max_length`, `ge`, etc.) and validators where business rules apply.
+- Separate `Create`, `Update`, `Read` schemas per resource (avoid one giant schema).
+
+### Versioning
+- URL-based versioning (`/api/v1/...`) via a versioned `APIRouter` that composes feature routers.
+
+### Service & Repository Layers
+- Repository: data access only — accepts an `AsyncSession`, returns ORM models.
+- Service: orchestrates repositories, applies business rules, manages transactions, returns domain objects or response schemas.
+- Routers should stay thin: validate input → call service → return response.
+
+### Database Sessions
+- `AsyncSession` provided via a `get_db` FastAPI dependency (yield-based).
+- Configure the engine with sensible pool settings (`pool_size`, `max_overflow`, `pool_pre_ping=True`).
+- **Avoid N+1 queries** — use `selectinload` / `joinedload` for relationships you'll access.
+
+---
+
+## Testing Strategy
+
+A reasonable bar:
+- **Unit tests** (`pytest` + `pytest-asyncio`): service-layer logic with the repository mocked.
+- **API tests** (`httpx.AsyncClient` against the FastAPI app via `ASGITransport`): happy paths, validation errors, auth errors per endpoint.
+- **Repository / integration tests** with **Testcontainers PostgreSQL**: real database, real queries, real migrations applied. Do **not** rely solely on SQLite for tests that exercise repository code.
+- Aim for meaningful coverage on services and repositories, not 100% coverage of trivial code.
+
+A different testing framework is acceptable if equivalent in rigor.
+
+---
+
+## Performance Considerations
+
+- Async I/O throughout the request path (`asyncpg` + `AsyncSession` + `httpx.AsyncClient`).
+- Pagination on every collection endpoint — return total count and page metadata.
+- Database indexes on foreign keys and frequently filtered columns.
+- Avoid N+1 — verify with SQL echo during development.
+- GZip middleware (`GZipMiddleware`) for response compression.
+- Connection-pool tuning aligned with worker count and database limits.
+- Optional: Redis-backed caching (`fastapi-cache2` or similar) for read-heavy endpoints.
+
+---
+
+## Security Measures
+
+- JWT with short-lived access tokens and rotating refresh tokens.
+- Password hashing with bcrypt (work factor appropriate for current hardware).
+- Pydantic validation on every request DTO.
+- Explicit, restrictive CORS configuration (no wildcard origins in production).
+- Security headers via middleware (HSTS, X-Content-Type-Options, Referrer-Policy, etc.).
+- HTTPS / TLS 1.2+ assumed at the deployment edge.
+- **No raw string-formatted SQL.** All DB access via SQLAlchemy ORM or parameterized `text()` queries.
+- Secrets loaded via environment variables and `pydantic-settings`. `.env` is git-ignored; commit a `.env.example`.
+- Rate limiting on auth endpoints (e.g., `slowapi`) is appreciated.
+
+---
+
+## Documentation
+
+- OpenAPI / Swagger UI must work locally at `/docs` (and ReDoc at `/redoc`). Set proper `title`, `version`, `description`, security schemes, and per-route `summary` / `response_model`.
+- `README.md` with: prerequisites, how to run locally (with and without Docker), how to run tests, how to apply Alembic migrations, environment variables, and a high-level description of the auth flow.
+- Docstrings on public service/repository functions and any non-obvious logic.
+- High-level deployment notes (how the Docker image is built and run).
+
+---
+
+## Deployment Configuration
+
+### Docker Setup
+
+#### Dockerfile
+- **Multi-stage build**: stage 1 installs dependencies (using `uv` or `poetry`); stage 2 uses a slim Python base image (`python:3.12-slim`) and copies only the venv + app code.
+- Run as a non-root user.
+- Set `PYTHONDONTWRITEBYTECODE=1` and `PYTHONUNBUFFERED=1`.
+- Expose the application port (e.g., 8000).
+- Production CMD: `gunicorn app.main:app -k uvicorn.workers.UvicornWorker -w <N>` (or `uvicorn` with `--workers`). Do not use `--reload` in the production image.
+
+#### docker-compose.yml
+- Service for the FastAPI application.
+- Service for PostgreSQL.
+- Named volume for database persistence.
+- Internal network linking the services.
+- Environment variables sourced from a `.env` file (with a committed `.env.example`).
+- Healthchecks on both services; the app should depend on the DB being healthy.
+- A migration step (one-shot service or entrypoint command) that runs `alembic upgrade head` before the app starts serving traffic.
